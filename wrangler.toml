@@ -1,7 +1,11 @@
-name = "myth-tracker-type810"
+name = "yajutracker3"
 compatibility_date = "2024-11-01"
 pages_build_output_dir = "public"
 
-# Cloudflare管理画面の「設定 > バインディング」で以下を紐づけます
-# 1. D1 データベース: 変数名 "DB"
-# 2. Workers AI: 変数名 "AI"
+[[d1_databases]]
+binding = "DB"
+database_name = "location-db"
+database_id = "8ab39e8a-89ca-400c-9bc0-a8318eec6242"
+
+[ai]
+binding = "AI"
