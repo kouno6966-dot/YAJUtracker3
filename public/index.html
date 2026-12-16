@@ -1,0 +1,1521 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>MYTH-TRACKER - 都市伝説・未確認シグナル探知レーダー TYPE-810</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Leaflet CSS & JS for Tactical Radar Map -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- Leaflet Marker Cluster -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.Default.css" />
+    <script src="https://unpkg.com/leaflet.markercluster@1.4.1/dist/leaflet.markercluster.js"></script>
+    <!-- FontAwesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        :root {
+            --radar-gold: #ffb700;
+            --radar-cyan: #00f0ff;
+            --radar-dark: #0f172a;
+            --radar-red: #ef4444;
+        }
+
+        body {
+            background-color: var(--radar-dark);
+            color: #f8fafc;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            overflow: hidden;
+            touch-action: manipulation;
+        }
+
+        input, textarea, select {
+            font-size: 16px !important;
+        }
+
+        .leaflet-container {
+            background-color: #cbd5e1 !important;
+            font-family: inherit;
+            width: 100% !important;
+            height: 100% !important;
+            min-height: 300px;
+        }
+
+        .user-location-pulse {
+            width: 20px;
+            height: 20px;
+            background: rgba(0, 240, 255, 0.9);
+            border: 3px solid #ffffff;
+            border-radius: 50%;
+            box-shadow: 0 0 15px #00f0ff;
+            animation: user-pulse 1.8s infinite;
+            transform: translateZ(0);
+        }
+
+        @keyframes user-pulse {
+            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(0, 240, 255, 0.7); }
+            70% { transform: scale(1.3); box-shadow: 0 0 0 12px rgba(0, 240, 255, 0); }
+            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(0, 240, 255, 0); }
+        }
+
+        .remote-sighting-pulse {
+            width: 20px;
+            height: 20px;
+            background: #ef4444;
+            border: 2px solid #ffffff;
+            border-radius: 50%;
+            box-shadow: 0 0 12px #ef4444;
+            animation: remote-pulse 2s infinite;
+            transform: translateZ(0);
+        }
+
+        @keyframes remote-pulse {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.8); }
+            70% { box-shadow: 0 0 0 12px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+
+        .radar-grid-overlay {
+            position: absolute;
+            inset: 0;
+            background-image: 
+                linear-gradient(rgba(15, 23, 42, 0.04) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(15, 23, 42, 0.04) 1px, transparent 1px);
+            background-size: 64px 64px;
+            pointer-events: none;
+            z-index: 400;
+        }
+
+        @media (max-width: 767px) {
+            .mobile-bottom-sheet {
+                position: fixed;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                height: 75vh;
+                z-index: 1000;
+                transition: transform 0.35s cubic-bezier(0.2, 0.9, 0.3, 1);
+                border-top-left-radius: 1rem;
+                border-top-right-radius: 1rem;
+                box-shadow: 0 -10px 25px rgba(0, 0, 0, 0.6);
+            }
+            .mobile-bottom-sheet.sheet-collapsed {
+                transform: translateY(calc(100% - 50px));
+            }
+            .mobile-bottom-sheet.sheet-expanded {
+                transform: translateY(0);
+            }
+        }
+
+        ::-webkit-scrollbar {
+            width: 5px;
+            height: 5px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.6);
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(0, 240, 255, 0.4);
+            border-radius: 3px;
+        }
+
+        #toast-container {
+            position: fixed;
+            top: 60px;
+            right: 12px;
+            z-index: 9999;
+            pointer-events: none;
+        }
+        .toast-item {
+            transition: all 0.3s ease;
+            pointer-events: auto;
+        }
+    </style>
+</head>
+<body class="h-screen w-screen flex flex-col antialiased select-none overflow-hidden">
+
+    <!-- 非表示キャンバス (戦術ポスター画像合成用) -->
+    <canvas id="poster-canvas" width="800" height="1000" class="hidden"></canvas>
+
+    <!-- Toast Container -->
+    <div id="toast-container" class="flex flex-col space-y-2 max-w-xs sm:max-w-sm"></div>
+
+    <!-- ストア適合・EULA (利用規約・セーフティ同意) モーダル -->
+    <div id="eula-modal" class="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-amber-500/50 rounded-xl p-5 max-w-md w-full shadow-2xl flex flex-col max-h-[85vh]">
+            <div class="flex items-center space-x-2 text-amber-400 font-bold text-base mb-2 shrink-0">
+                <i class="fa-solid fa-scale-balanced"></i>
+                <span>App Store/Google Play 遵守規約</span>
+            </div>
+            
+            <div class="flex-1 overflow-y-auto space-y-3 text-xs text-slate-300 pr-1 my-2 bg-slate-950/60 p-3 rounded border border-slate-800">
+                <p class="font-bold text-amber-300">【本アプリの定義と安全運用規則】</p>
+                <p>1. <strong>完全オリジナルSF都市伝説ARG作品</strong>: 本アプリは、架空の未確認都市伝説シグナル「TYPE-810」の探知ログを共有するシミュレーションSNSです。実在の人物・団体・事件とは一切関係ありません。</p>
+                <p>2. <strong>個人情報・実在人物トラッキングの絶対禁止</strong>: 実在する個人へのストーキング行為、プライバシー侵害、個人情報の特定・暴露、不適切な発言を固く禁止します。</p>
+                <p>3. <strong>自動フィルタリングおよびブロック機能</strong>: 全投稿はCloudflare AIフィルターによりスクリーニングされます。通報されたコンテンツは即時に非表示（ブロック）されます。</p>
+                <p>4. <strong>位置情報の安全性</strong>: 共有される座標はプライバシー保護のため約100m単位（小数点第3位以下丸め）に自動的にぼかされます。</p>
+            </div>
+
+            <div class="pt-2 flex flex-col space-y-2 shrink-0">
+                <button onclick="acceptEula()" class="w-full py-2.5 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-bold text-xs rounded-lg shadow-lg transition">
+                    遵守規約に同意して開始
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Header HUD -->
+    <header class="h-14 bg-slate-950 border-b border-cyan-500/40 px-3 md:px-6 flex items-center justify-between z-30 relative flex-shrink-0 shadow-md">
+        <div class="flex items-center space-x-2 md:space-x-3 truncate">
+            <div class="flex items-center justify-center w-8 h-8 rounded-lg bg-cyan-950 border border-cyan-500/50 text-cyan-400 shrink-0">
+                <i class="fa-solid fa-radar text-base animate-spin" style="animation-duration: 8s;"></i>
+            </div>
+            <div class="truncate">
+                <div class="flex items-center space-x-1.5">
+                    <h1 class="font-black text-sm md:text-lg tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-amber-200 to-yellow-400 truncate">
+                        MYTH-TRACKER <span class="text-[10px] md:text-xs px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-500/40">TYPE-810</span>
+                    </h1>
+                    <span id="cloud-sync-status" class="hidden sm:flex items-center text-[9px] px-1.5 py-0.5 rounded-full bg-slate-800 border border-slate-600 text-slate-400 font-mono">
+                        <span class="w-1.5 h-1.5 rounded-full bg-slate-500 mr-1"></span>
+                        <span id="cloud-status-text">CONNECTING...</span>
+                    </span>
+                </div>
+                <p class="text-[9px] text-slate-400 -mt-0.5 hidden md:block" id="app-subtitle">全国未確認都市伝説・探知レーダー</p>
+            </div>
+        </div>
+
+        <div class="hidden lg:flex items-center space-x-4 bg-slate-800/80 border border-slate-700/60 px-3 py-1 rounded-full text-xs">
+            <div class="flex items-center space-x-1.5">
+                <i class="fa-solid fa-shield-halved text-amber-400"></i>
+                <span class="text-slate-400">RANK:</span>
+                <span class="font-bold text-amber-300" id="user-rank-display">特務二級捜査官</span>
+            </div>
+            <div class="h-3 w-px bg-slate-700"></div>
+            <div class="flex items-center space-x-1.5">
+                <i class="fa-solid fa-coins text-yellow-400"></i>
+                <span class="text-slate-400">PT:</span>
+                <span class="font-bold text-cyan-300" id="user-pt-display">0</span>
+            </div>
+        </div>
+
+        <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
+            <select id="lang-selector" onchange="changeLanguage(this.value)" class="bg-slate-800 text-cyan-200 border border-cyan-500/40 rounded-lg px-1.5 py-1.5 text-xs focus:outline-none cursor-pointer">
+                <option value="ja">🇯🇵</option>
+                <option value="zh-CN">🇨🇳</option>
+                <option value="zh-TW">🇹🇼</option>
+                <option value="en">🇺🇸</option>
+            </select>
+
+            <button id="sound-toggle-btn" onclick="toggleSound()" class="px-2 py-1.5 rounded-lg text-xs border border-slate-700 bg-slate-800 text-slate-300 hover:text-cyan-300 transition flex items-center space-x-1">
+                <i class="fa-solid fa-volume-xmark" id="sound-icon"></i>
+                <span class="hidden sm:inline" id="sound-text">SOUND OFF</span>
+            </button>
+
+            <button onclick="openReportModal()" class="px-3 py-1.5 rounded-lg bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-500 hover:to-amber-500 text-white font-bold text-xs shadow-md transition transform active:scale-95 flex items-center space-x-1.5 border border-red-400/50">
+                <i class="fa-solid fa-crosshairs animate-pulse"></i>
+                <span id="btn-report-text">シグナル報告</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <div class="flex-1 relative flex flex-col md:flex-row overflow-hidden w-full h-full min-h-0">
+
+        <!-- Map Container -->
+        <div id="map-wrapper" class="flex-1 h-full w-full min-h-[300px] relative z-10 bg-slate-300">
+            <div id="map" class="absolute inset-0 w-full h-full z-10"></div>
+            <div class="radar-grid-overlay"></div>
+
+            <!-- Map HUD Top-Left Overlay -->
+            <div class="absolute top-3 left-3 z-20 flex flex-col space-y-2 pointer-events-none max-w-[260px] sm:max-w-xs">
+                <div class="pointer-events-auto bg-slate-950/95 border border-cyan-500/50 p-2.5 rounded-xl shadow-xl text-xs">
+                    <div class="flex items-center justify-between space-x-1.5 text-cyan-300 font-bold mb-1">
+                        <span class="flex items-center space-x-1.5 truncate">
+                            <i class="fa-solid fa-location-crosshairs text-cyan-400"></i>
+                            <span id="hud-location-title">現在地ステータス</span>
+                        </span>
+                        <span class="text-[10px] px-1.5 py-0.5 rounded bg-cyan-950 border border-cyan-500/50 text-cyan-200 shrink-0" id="gps-status-badge">GPS ACTIVE</span>
+                    </div>
+                    <div class="text-white font-medium truncate text-xs" id="current-location-address">
+                        位置情報を取得中...
+                    </div>
+                    <div class="mt-2 flex items-center space-x-2">
+                        <button onclick="openLocationFixModal()" class="flex-1 py-1.5 px-2 bg-cyan-950 hover:bg-cyan-900 border border-cyan-500/60 rounded-lg text-[11px] font-bold text-cyan-200 transition flex items-center justify-center space-x-1">
+                            <i class="fa-solid fa-wrench"></i>
+                            <span id="btn-fix-loc-text">位置補正</span>
+                        </button>
+                        <button onclick="recenterToUser()" class="flex-1 py-1.5 px-2 bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg text-[11px] font-bold text-slate-200 transition flex items-center justify-center space-x-1">
+                            <i class="fa-solid fa-compass"></i>
+                            <span id="btn-recenter-text">自機へ移動</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="pointer-events-auto bg-slate-950/95 border border-amber-500/50 px-2.5 py-1.5 rounded-xl text-[11px] flex items-center justify-between shadow-lg">
+                    <div class="flex items-center space-x-1.5">
+                        <div class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></div>
+                        <span class="text-slate-200 font-medium" id="patrol-hud-label">AI巡回:</span>
+                        <span class="font-mono text-amber-300 font-bold" id="patrol-timer-display">600s</span>
+                    </div>
+                    <button onclick="triggerManualAiPatrol()" class="px-2 py-0.5 bg-amber-950 border border-amber-500/50 rounded-md text-amber-200 font-bold hover:bg-amber-900 transition">
+                        手動巡回
+                    </button>
+                </div>
+
+                <div class="pointer-events-auto bg-slate-950/90 border border-slate-700 px-2.5 py-1 rounded-lg text-[10px] text-slate-200 flex items-center space-x-1.5 shadow">
+                    <i class="fa-solid fa-hand-pointer text-cyan-400"></i>
+                    <span>地図ダブルタップで直接通報</span>
+                </div>
+            </div>
+
+            <!-- Map HUD Top-Right Overlay -->
+            <div class="absolute top-2 right-2 z-20 hidden sm:flex flex-col space-y-1 pointer-events-none">
+                <div class="pointer-events-auto bg-slate-900/90 border border-slate-700/80 px-2.5 py-1 rounded-lg text-right backdrop-blur-md shadow-md">
+                    <div class="text-[9px] text-slate-400" id="stat-sighting-label">全国クラウド同期目撃数</div>
+                    <div class="text-sm font-black text-cyan-400 font-mono" id="stat-sighting-count">0</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sidebar / Bottom Sheet -->
+        <div id="side-panel" class="mobile-bottom-sheet sheet-collapsed md:static md:translate-y-0 z-30 w-full md:w-96 bg-slate-900/95 border-t md:border-t-0 md:border-l border-cyan-500/40 flex flex-col h-[75vh] md:h-full shadow-2xl backdrop-blur-md">
+            
+            <div id="sheet-handle" class="md:hidden w-full h-12 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 border-b border-cyan-500/30 flex items-center justify-between px-4 cursor-pointer select-none active:bg-slate-800" onclick="toggleBottomSheet()">
+                <div class="flex items-center space-x-2">
+                    <i class="fa-solid fa-comments text-cyan-400 text-xs"></i>
+                    <span class="text-xs font-bold text-slate-200" id="sheet-handle-title">💬 チャット & ログパネル</span>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <span class="text-[10px] text-cyan-400 bg-cyan-950 border border-cyan-500/40 px-2 py-0.5 rounded-full" id="sheet-state-badge">タップで開く ▲</span>
+                    <div class="w-8 h-1 rounded-full bg-slate-500"></div>
+                </div>
+            </div>
+
+            <!-- Ad Space -->
+            <div class="bg-slate-950 border-b border-slate-800 px-3 py-1.5 flex items-center justify-between text-[10px]">
+                <div class="flex items-center space-x-1.5 text-slate-400">
+                    <span class="bg-amber-500/20 text-amber-300 border border-amber-500/40 px-1 rounded font-mono text-[9px]">CLOUDFLARE AI</span>
+                    <span>Workers AI リアルタイム同期稼働中</span>
+                </div>
+                <button onclick="rewardUserForAd()" class="text-[9px] text-cyan-400 hover:underline">
+                    🎁 ボーナスPT獲得
+                </button>
+            </div>
+
+            <!-- Tab Navigation Header -->
+            <div class="flex border-b border-slate-800 bg-slate-950/80 flex-shrink-0">
+                <button id="tab-btn-chat" onclick="switchTab('chat')" class="flex-1 py-2.5 text-xs font-bold text-cyan-400 border-b-2 border-cyan-400 bg-slate-900/50 transition flex items-center justify-center space-x-1">
+                    <i class="fa-solid fa-comments"></i>
+                    <span id="tab-text-chat">全国捜査員チャット</span>
+                </button>
+                <button id="tab-btn-yaju" onclick="switchTab('myth')" class="flex-1 py-2.5 text-xs font-bold text-slate-400 hover:text-amber-300 transition flex items-center justify-center space-x-1 border-b-2 border-transparent">
+                    <i class="fa-solid fa-face-laugh-beam text-amber-400"></i>
+                    <span id="tab-text-yaju">ミーム雑談 (AI)</span>
+                </button>
+                <button id="tab-btn-logs" onclick="switchTab('logs')" class="flex-1 py-2.5 text-xs font-bold text-slate-400 hover:text-cyan-300 transition flex items-center justify-center space-x-1 border-b-2 border-transparent">
+                    <i class="fa-solid fa-list-ul"></i>
+                    <span id="tab-text-logs">目撃ログ</span>
+                </button>
+            </div>
+
+            <!-- Tab 1: Investigator Chat -->
+            <div id="tab-content-chat" class="flex-1 flex flex-col p-3 overflow-hidden">
+                <div class="text-[11px] text-slate-400 mb-2 flex items-center justify-between border-b border-slate-800 pb-1">
+                    <span><i class="fa-solid fa-shield text-cyan-400 mr-1"></i>全国暗号化D1クラウドチャット</span>
+                    <span class="text-[10px] text-emerald-400 flex items-center"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1 animate-pulse"></span>LIVE SYNC</span>
+                </div>
+                
+                <div id="chat-messages-container" class="flex-1 overflow-y-auto space-y-2.5 pr-1"></div>
+
+                <form onsubmit="handleChatSubmit(event)" class="mt-2 flex space-x-2 pt-2 border-t border-slate-800 flex-shrink-0">
+                    <input type="text" id="chat-input" placeholder="作戦指示またはメッセージを発信..." class="flex-1 bg-slate-800 border border-slate-700 focus:border-cyan-400 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none">
+                    <button type="submit" id="chat-submit-btn" class="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-bold transition flex items-center justify-center shrink-0">
+                        <i class="fa-solid fa-paper-plane"></i>
+                    </button>
+                </form>
+            </div>
+
+            <!-- Tab 2: Myth Meme Chat -->
+            <div id="tab-content-myth" class="flex-1 flex flex-col p-3 overflow-hidden hidden">
+                <div class="text-[11px] text-amber-300/90 mb-2 flex items-center justify-between border-b border-slate-800 pb-1 bg-amber-950/20 px-2 py-1 rounded border border-amber-500/20">
+                    <span class="truncate"><i class="fa-solid fa-crown text-amber-400 mr-1"></i>ミーム雑談ルーム (Workers AI常駐)</span>
+                    <button onclick="requestAiMemeTopic()" class="ml-2 text-[10px] bg-amber-500/20 hover:bg-amber-500/40 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded whitespace-nowrap transition">
+                        🤖 ネタ振り要求
+                    </button>
+                </div>
+
+                <div id="myth-messages-container" class="flex-1 overflow-y-auto space-y-2.5 pr-1"></div>
+
+                <form onsubmit="handleMythSubmit(event)" class="mt-2 flex space-x-2 pt-2 border-t border-slate-800 flex-shrink-0">
+                    <input type="text" id="myth-input" placeholder="全国共有雑談（例：王道を往く、冷えてるか〜？）" class="flex-1 bg-slate-800 border border-amber-500/30 focus:border-amber-400 rounded-lg px-3 py-1.5 text-xs text-amber-100 placeholder-slate-500 focus:outline-none">
+                    <button type="submit" id="myth-submit-btn" class="px-3 py-1.5 bg-gradient-to-r from-amber-600 to-yellow-600 hover:from-amber-500 hover:to-yellow-500 text-white rounded-lg text-xs font-bold transition flex items-center justify-center shrink-0">
+                        <i class="fa-solid fa-comment-dots"></i>
+                    </button>
+                </form>
+            </div>
+
+            <!-- Tab 3: Sighting Logs -->
+            <div id="tab-content-logs" class="flex-1 flex flex-col p-3 overflow-hidden hidden">
+                <div class="text-[11px] text-slate-400 mb-2 flex items-center justify-between border-b border-slate-800 pb-1">
+                    <span><i class="fa-solid fa-satellite text-cyan-400 mr-1"></i>リアルタイム目撃検知ログ</span>
+                    <button onclick="syncFromCloud(true)" class="text-[10px] text-cyan-400 hover:underline">更新</button>
+                </div>
+                <div id="sighting-logs-container" class="flex-1 overflow-y-auto space-y-2 pr-1"></div>
+            </div>
+
+            <!-- 常時免責フッターバナー -->
+            <div class="bg-slate-950 p-1.5 border-t border-slate-800 text-[9px] text-slate-500 text-center shrink-0">
+                ※本アプリの探知データは架空の都市伝説シミュレーションであり、実在の人物・施設とは一切関係ありません。
+            </div>
+        </div>
+    </div>
+
+    <!-- Sighting Report Modal -->
+    <div id="report-modal" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 hidden">
+        <div class="bg-slate-900 border border-cyan-500/40 rounded-xl p-4 sm:p-5 max-w-md w-full max-h-[90vh] flex flex-col shadow-2xl relative">
+            <button onclick="closeReportModal()" class="absolute top-3 right-3 text-slate-400 hover:text-white text-base z-10">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+            
+            <div class="flex items-center space-x-2 text-amber-400 font-bold text-sm sm:text-base mb-2 shrink-0">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+                <span id="modal-report-title">TYPE-810 目撃シグナルを報告</span>
+            </div>
+
+            <form onsubmit="submitSightingReport(event)" class="space-y-2.5 overflow-y-auto pr-1 flex-1">
+                <div>
+                    <label class="block text-[11px] text-slate-300 mb-0.5" id="lbl-location">目撃場所 / 住所</label>
+                    <div class="flex space-x-1.5">
+                        <input type="text" id="report-address" required placeholder="例：東京都世田谷区北沢二丁目 付近" class="flex-1 bg-slate-800 border border-slate-700 focus:border-cyan-400 rounded p-1.5 text-xs text-slate-100">
+                        <button type="button" onclick="useCurrentLocationForReport()" class="px-2 py-1 bg-cyan-950 border border-cyan-500/50 text-cyan-300 text-[10px] rounded hover:bg-cyan-900 whitespace-nowrap shrink-0">
+                            現在地反映
+                        </button>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-[11px] text-slate-300 mb-0.5" id="lbl-threat">発見状況・警戒レベル</label>
+                    <select id="report-threat" class="w-full bg-slate-800 border border-slate-700 text-slate-100 rounded p-1.5 text-xs focus:border-cyan-400">
+                        <option value="LOW">LEVEL 1: 咆哮・気配のみ検知</option>
+                        <option value="MED" selected>LEVEL 2: 屋外でのシグナル目撃（冷えたドリンク持参）</option>
+                        <option value="HIGH">LEVEL 3: 拠点エリアでの直接接触</option>
+                        <option value="CRITICAL">LEVEL 4: 屋上での日光浴を確認（緊急度極大）</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label class="block text-[11px] text-slate-300 mb-0.5" id="lbl-description">詳細状況・レポート</label>
+                    <textarea id="report-desc" rows="2" required placeholder="目撃時の特徴、行動、音声シグナルの詳細を報告..." class="w-full bg-slate-800 border border-slate-700 text-slate-100 rounded p-1.5 text-xs focus:border-cyan-400"></textarea>
+                </div>
+
+                <div class="text-[10px] text-slate-400 bg-slate-950 p-1.5 rounded border border-slate-800 flex items-center space-x-2">
+                    <i class="fa-solid fa-robot text-cyan-400 shrink-0"></i>
+                    <span id="ai-mod-notice" class="leading-tight">Cloudflare AIモデレーションが個人情報・不適切テキストを監査し、座標は100m単位に丸められます。</span>
+                </div>
+
+                <div class="flex space-x-2 pt-1 shrink-0">
+                    <button type="button" onclick="closeReportModal()" class="flex-1 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded font-bold">
+                        キャンセル
+                    </button>
+                    <button type="submit" id="submit-report-btn" class="flex-1 py-2 bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-500 hover:to-amber-500 text-white text-xs rounded font-bold shadow-lg">
+                        全国共有・本部に報告
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 戦術ポスターモーダル -->
+    <div id="poster-modal" class="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 hidden">
+        <div class="bg-slate-900 border border-cyan-500/50 rounded-xl p-4 sm:p-5 max-w-sm w-full max-h-[92vh] flex flex-col shadow-2xl relative">
+            <button onclick="closePosterModal()" class="absolute top-3 right-3 text-slate-400 hover:text-white text-base z-10">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+            <div class="text-cyan-400 font-bold text-sm mb-2 flex items-center space-x-2 shrink-0">
+                <i class="fa-solid fa-image"></i>
+                <span>戦術ポスター生成完了</span>
+            </div>
+
+            <div class="flex-1 bg-slate-950 rounded-lg p-2 border border-slate-800 flex items-center justify-center overflow-hidden my-2">
+                <img id="poster-img-preview" src="" alt="Tactical Poster" class="max-h-[50vh] object-contain rounded border border-cyan-500/30 shadow-lg">
+            </div>
+
+            <div class="space-y-2 pt-1 shrink-0">
+                <button onclick="sharePosterToX()" class="w-full py-2.5 bg-black hover:bg-slate-900 border border-slate-700 text-white text-xs font-bold rounded-lg shadow-lg flex items-center justify-center space-x-2 transition">
+                    <i class="fa-brands fa-x-twitter text-base"></i>
+                    <span>X (Twitter) でタイムラインを占拠</span>
+                </button>
+
+                <div class="flex space-x-2">
+                    <button onclick="downloadPosterImage()" class="flex-1 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-cyan-300 text-xs font-bold rounded-lg flex items-center justify-center space-x-1.5">
+                        <i class="fa-solid fa-download"></i>
+                        <span>画像を保存</span>
+                    </button>
+                    <button onclick="nativeSharePoster()" class="flex-1 py-2 bg-cyan-950 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-300 text-xs font-bold rounded-lg flex items-center justify-center space-x-1.5">
+                        <i class="fa-solid fa-share-nodes"></i>
+                        <span>SNSで共有</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Location Fix Modal -->
+    <div id="loc-fix-modal" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 hidden">
+        <div class="bg-slate-900 border border-cyan-500/40 rounded-xl p-4 sm:p-5 max-w-sm w-full max-h-[90vh] overflow-y-auto shadow-2xl relative">
+            <button onclick="closeLocationFixModal()" class="absolute top-3 right-3 text-slate-400 hover:text-white text-base">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+            <div class="text-cyan-400 font-bold text-sm mb-3 flex items-center space-x-2">
+                <i class="fa-solid fa-location-dot"></i>
+                <span id="loc-fix-title">現在地の手動修正・補正</span>
+            </div>
+
+            <div class="space-y-2.5">
+                <div>
+                    <label class="block text-[11px] text-slate-300 mb-1">住所またはランドマークで指定</label>
+                    <div class="flex space-x-2">
+                        <input type="text" id="manual-loc-input" placeholder="例：熊本駅、渋谷スクランブル交差点" class="flex-1 bg-slate-800 border border-slate-700 focus:border-cyan-400 rounded p-1.5 text-xs text-slate-100">
+                        <button onclick="searchAndSetLocation()" class="px-3 py-1 bg-cyan-600 text-white text-xs rounded font-bold hover:bg-cyan-500 shrink-0">
+                            検索
+                        </button>
+                    </div>
+                </div>
+
+                <div class="relative flex py-0.5 items-center">
+                    <div class="flex-grow border-t border-slate-800"></div>
+                    <span class="flex-shrink mx-2 text-[10px] text-slate-500">または</span>
+                    <div class="flex-grow border-t border-slate-800"></div>
+                </div>
+
+                <button onclick="setCurrentMapCenterAsUserLocation()" class="w-full py-2 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-cyan-300 text-xs rounded font-bold flex items-center justify-center space-x-2">
+                    <i class="fa-solid fa-crosshairs"></i>
+                    <span>現在の地図の中心を現在地にセット</span>
+                </button>
+
+                <button onclick="resetToGpsLocation()" class="w-full py-2 bg-cyan-950 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-400 text-xs rounded font-bold flex items-center justify-center space-x-2">
+                    <i class="fa-solid fa-rotate"></i>
+                    <span>GPSリアルタイム計測に戻す</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Moderation Report Modal -->
+    <div id="violation-report-modal" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 hidden">
+        <div class="bg-slate-900 border border-red-500/40 rounded-xl p-4 sm:p-5 max-w-sm w-full shadow-2xl relative">
+            <button onclick="closeViolationReportModal()" class="absolute top-3 right-3 text-slate-400 hover:text-white text-base">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+            <div class="text-red-400 font-bold text-sm mb-3 flex items-center space-x-2">
+                <i class="fa-solid fa-flag"></i>
+                <span>不適切投稿の通報・ブロック</span>
+            </div>
+            <div class="space-y-3">
+                <p class="text-xs text-slate-300">通報すると対象の投稿は即座に画面からブロック（非表示）されます。</p>
+                <select id="report-reason-select" class="w-full bg-slate-800 border border-slate-700 text-slate-100 rounded p-1.5 text-xs">
+                    <option value="spam">スパム・不必要な連続投稿</option>
+                    <option value="inappropriate">不適切な発言・個人情報</option>
+                    <option value="false_sighting">悪質な誤情報・嘘報告</option>
+                    <option value="other">その他違反</option>
+                </select>
+                <button onclick="submitViolationReportAndBlock()" class="w-full py-2 bg-red-600 hover:bg-red-500 text-white text-xs rounded font-bold shadow-lg">
+                    通報して非表示（ブロック）
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- JavaScript Execution Logic (Cloudflare Pages + D1 + Workers AI 版) -->
+    <script>
+        const API_ENDPOINT = "/api/posts";
+
+        let currentLang = 'ja';
+        let soundEnabled = false;
+        let map, userMarker, userAccuracyCircle;
+        let markerClusterGroup;
+        let userLat = 35.6614, userLng = 139.6672;
+        let userRank = "特務二級捜査官";
+        let userPoints = 0;
+        let patrolTimerSeconds = 600;
+        let patrolInterval = null;
+        let syncInterval = null;
+        let lastReportTimestamp = 0;
+        let isSheetExpanded = false;
+        let activeReportingMsgId = null;
+        let activePosterSightingData = null;
+
+        const blockedMsgIds = new Set();
+        let lastGeocodeTime = 0;
+
+        window.sightings = [];
+        window.chatMessages = [
+            { id: 'init-1', sender: "捜査本部-ALPHA", text: "全捜査員へ通達。未確認都市伝説シグナル『TYPE-810』のCloudflare全国同期レーダー稼働中。", timestamp: Date.now() }
+        ];
+        window.mythMessages = [
+            { id: 'init-2', sender: "ミーム雑談AI", text: "冷えてるか〜？ここでの投稿は全国の捜査員と共有され、Workers AIが会話に参加するゾ！ありがとナス！", timestamp: Date.now() }
+        ];
+
+        const translations = {
+            'ja': {
+                subtitle: "全国未確認都市伝説・探知レーダー",
+                reportBtn: "シグナル報告",
+                hudLocTitle: "現在地ステータス",
+                tabChat: "全国捜査員チャット",
+                tabYaju: "ミーム雑談 (AI)",
+                tabLogs: "目撃ログ",
+                fixLocBtn: "位置補正",
+                recenterBtn: "自機へ移動",
+                aiModNotice: "Cloudflare AIモデレーションが監査し、座標は100m単位に丸められます。"
+            },
+            'zh-CN': {
+                subtitle: "全国未确认信号·战术侦测雷达",
+                reportBtn: "信号报告",
+                hudLocTitle: "当前位置状态",
+                tabChat: "全国搜查员聊天",
+                tabYaju: "迷因杂谈 (AI)",
+                tabLogs: "目击日志",
+                fixLocBtn: "修正位置",
+                recenterBtn: "返回自机",
+                aiModNotice: "Cloudflare AI正在进行实时解析。"
+            },
+            'zh-TW': {
+                subtitle: "全國未確認信號·戰術偵測雷達",
+                reportBtn: "信號報告",
+                hudLocTitle: "當前位置狀態",
+                tabChat: "全國搜查員聊天",
+                tabYaju: "迷因雜談 (AI)",
+                tabLogs: "目擊日誌",
+                fixLocBtn: "修正位置",
+                recenterBtn: "返歸自機",
+                aiModNotice: "Cloudflare AI正在進行即時解析。"
+            },
+            'en': {
+                subtitle: "National Unidentified Radar Detection System",
+                reportBtn: "Report Signal",
+                hudLocTitle: "Current Location",
+                tabChat: "Investigator Chat",
+                tabYaju: "Meme Chat (AI)",
+                tabLogs: "Sighting Logs",
+                fixLocBtn: "Fix Location",
+                recenterBtn: "Recenter",
+                aiModNotice: "Cloudflare AI moderates posts and rounds coordinates for privacy."
+            }
+        };
+
+        window.onload = async function() {
+            checkEulaStatus();
+            initMap();
+            initGeolocation();
+            startPatrolTimer();
+            renderSightingLogs();
+            renderChatMessages();
+            renderMythMessages();
+            initBottomSheetSwipe();
+
+            // Cloudflare D1 から初回データ取得＆定期同期（8秒ごと）
+            await syncFromCloud(false);
+            syncInterval = setInterval(() => syncFromCloud(false), 8000);
+        };
+
+        function checkEulaStatus() {
+            const accepted = localStorage.getItem('myth_tracker_eula_accepted');
+            if (!accepted) {
+                document.getElementById('eula-modal').classList.remove('hidden');
+            } else {
+                document.getElementById('eula-modal').classList.add('hidden');
+            }
+        }
+
+        function acceptEula() {
+            localStorage.setItem('myth_tracker_eula_accepted', 'true');
+            document.getElementById('eula-modal').classList.add('hidden');
+            showToast("規約に同意しました。全国戦術レーダーを起動します。");
+        }
+
+        function updateCloudStatusUI(online) {
+            const statusBox = document.getElementById('cloud-sync-status');
+            const statusText = document.getElementById('cloud-status-text');
+            if (online) {
+                statusBox.className = "flex items-center text-[9px] px-2 py-0.5 rounded-full bg-emerald-950 border border-emerald-500/50 text-emerald-400 font-mono";
+                statusText.innerText = "CLOUDFLARE D1 ONLINE";
+            } else {
+                statusBox.className = "flex items-center text-[9px] px-2 py-0.5 rounded-full bg-amber-950 border border-amber-500/50 text-amber-300 font-mono";
+                statusText.innerText = "D1 BINDING PENDING";
+            }
+        }
+
+        // Cloudflare D1 から全国データを取得
+        async function syncFromCloud(manual = false) {
+            try {
+                const res = await fetch(API_ENDPOINT);
+                if (!res.ok) {
+                    updateCloudStatusUI(false);
+                    return;
+                }
+                const data = await res.json();
+                updateCloudStatusUI(true);
+
+                const prevSightingLen = window.sightings.length;
+                if (Array.isArray(data.sightings)) {
+                    window.sightings = data.sightings;
+                    renderMapMarkers();
+                    renderSightingLogs();
+
+                    if (prevSightingLen > 0 && data.sightings.length > prevSightingLen) {
+                        const newest = data.sightings[0];
+                        showToast(`📍 新規未確認シグナル: ${newest.title}`, 'info', () => {
+                            if (map) map.flyTo([newest.lat, newest.lng], 15);
+                        });
+                    }
+                }
+
+                if (Array.isArray(data.chatMessages) && data.chatMessages.length > 0) {
+                    window.chatMessages = data.chatMessages;
+                    renderChatMessages();
+                }
+
+                if (Array.isArray(data.mythMessages) && data.mythMessages.length > 0) {
+                    window.mythMessages = data.mythMessages;
+                    renderMythMessages();
+                }
+
+                if (manual) showToast("🔄 Cloudflare D1と最新同期しました");
+            } catch (err) {
+                updateCloudStatusUI(false);
+            }
+        }
+
+        function showToast(message, type = 'info', onClickAction = null) {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const colorClass = type === 'error' ? 'border-red-500 bg-red-950/90 text-red-200' : 'border-cyan-500 bg-slate-900/90 text-cyan-200';
+            toast.className = `toast-item px-3 py-2 rounded-lg border text-xs shadow-xl backdrop-blur-md flex items-center justify-between space-x-2 cursor-pointer ${colorClass}`;
+            
+            toast.innerHTML = `<div class="flex items-center space-x-2 truncate"><i class="fa-solid fa-circle-info"></i><span>${escapeHtml(message)}</span></div>`;
+            if (onClickAction) {
+                const actionBtn = document.createElement('span');
+                actionBtn.className = "text-[9px] px-1.5 py-0.5 rounded bg-cyan-950 border border-cyan-500/50 text-cyan-300 whitespace-nowrap ml-2";
+                actionBtn.innerText = "移動 🎯";
+                toast.appendChild(actionBtn);
+                toast.onclick = onClickAction;
+            }
+
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                setTimeout(() => toast.remove(), 300);
+            }, 4000);
+        }
+
+        function initMap() {
+            const mapEl = document.getElementById('map');
+            if (!mapEl) return;
+
+            map = L.map('map', {
+                center: [userLat, userLng],
+                zoom: 13,
+                zoomControl: false,
+                doubleClickZoom: false,
+                preferCanvas: true,
+                fadeAnimation: false
+            });
+
+            const primaryLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap',
+                maxZoom: 19
+            });
+
+            const gsiFallbackLayer = L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', {
+                attribution: '&copy; 国土地理院',
+                maxZoom: 18
+            });
+
+            primaryLayer.on('tileerror', function() {
+                if (!map.hasLayer(gsiFallbackLayer)) {
+                    gsiFallbackLayer.addTo(map);
+                }
+            });
+
+            primaryLayer.addTo(map);
+            L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+            markerClusterGroup = L.markerClusterGroup({
+                showCoverageOnHover: false,
+                maxClusterRadius: 45,
+                animate: false
+            });
+            map.addLayer(markerClusterGroup);
+
+            createUserCyanMarker(userLat, userLng);
+            renderMapMarkers();
+
+            const forceMapResize = () => {
+                if (map) map.invalidateSize({ animate: false });
+            };
+            requestAnimationFrame(forceMapResize);
+            setTimeout(forceMapResize, 200);
+
+            map.on('click', function(e) {
+                document.getElementById('report-address').value = e.latlng.lat.toFixed(3) + ", " + e.latlng.lng.toFixed(3);
+            });
+
+            map.on('dblclick', async function(e) {
+                const lat = e.latlng.lat;
+                const lng = e.latlng.lng;
+                showToast("📍 タップした場所の住所を取得中...");
+                
+                let addressName = `${lat.toFixed(3)}, ${lng.toFixed(3)} 付近`;
+                try {
+                    const res = await fetchAddressDebounced(lat, lng);
+                    if (res) addressName = res;
+                } catch(err) {}
+
+                document.getElementById('report-address').value = addressName;
+                openReportModal();
+            });
+        }
+
+        async function fetchAddressDebounced(lat, lng) {
+            const now = Date.now();
+            if (now - lastGeocodeTime < 1000) {
+                await new Promise(r => setTimeout(r, 1000));
+            }
+            lastGeocodeTime = Date.now();
+            const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`, {
+                headers: { 'Accept-Language': 'ja' }
+            });
+            const data = await res.json();
+            if (data && data.display_name) {
+                return data.display_name.split(',').slice(0, 3).join(', ');
+            }
+            return null;
+        }
+
+        function toggleBottomSheet() {
+            const sheet = document.getElementById('side-panel');
+            const badge = document.getElementById('sheet-state-badge');
+            isSheetExpanded = !isSheetExpanded;
+            if (isSheetExpanded) {
+                sheet.classList.remove('sheet-collapsed');
+                sheet.classList.add('sheet-expanded');
+                badge.innerText = "折りたたむ ▼";
+            } else {
+                sheet.classList.remove('sheet-expanded');
+                sheet.classList.add('sheet-collapsed');
+                badge.innerText = "タップで開く ▲";
+            }
+            setTimeout(() => { if (map) map.invalidateSize(); }, 350);
+        }
+
+        function initBottomSheetSwipe() {
+            const handle = document.getElementById('sheet-handle');
+            let startY = 0;
+            handle.addEventListener('touchstart', (e) => { startY = e.touches[0].clientY; }, { passive: true });
+            handle.addEventListener('touchend', (e) => {
+                const diffY = startY - e.changedTouches[0].clientY;
+                if (diffY > 30 && !isSheetExpanded) toggleBottomSheet();
+                else if (diffY < -30 && isSheetExpanded) toggleBottomSheet();
+            }, { passive: true });
+        }
+
+        function createUserCyanMarker(lat, lng, accuracy = 0) {
+            const cyanIcon = L.divIcon({
+                className: 'custom-user-pin',
+                html: `<div class="user-location-pulse"></div>`,
+                iconSize: [20, 20],
+                iconAnchor: [10, 10]
+            });
+
+            if (userMarker) {
+                userMarker.setLatLng([lat, lng]);
+            } else {
+                userMarker = L.marker([lat, lng], { icon: cyanIcon, zIndexOffset: 1000 }).addTo(map);
+                userMarker.bindPopup(`<div style="font-size:11px; font-weight:bold; color:#0284c7;">📍 あなたの現在地<br><span style="font-size:9px; color:#64748b;">🔒 送信時は約100m単位に丸められます</span></div>`);
+            }
+
+            if (accuracy > 0) {
+                if (userAccuracyCircle) map.removeLayer(userAccuracyCircle);
+                userAccuracyCircle = L.circle([lat, lng], {
+                    radius: accuracy,
+                    color: '#00f0ff',
+                    fillColor: '#00f0ff',
+                    fillOpacity: 0.15,
+                    weight: 1
+                }).addTo(map);
+            }
+
+            userLat = lat;
+            userLng = lng;
+            fetchAddressFromCoords(lat, lng);
+        }
+
+        function initGeolocation() {
+            if ("geolocation" in navigator) {
+                navigator.geolocation.getCurrentPosition(
+                    (position) => {
+                        document.getElementById('gps-status-badge').innerText = "GPS ACTIVE";
+                        document.getElementById('gps-status-badge').className = "text-[9px] px-1 py-0.2 rounded bg-emerald-950 border border-emerald-500/50 text-emerald-300 shrink-0";
+                        createUserCyanMarker(position.coords.latitude, position.coords.longitude, position.coords.accuracy);
+                        map.flyTo([position.coords.latitude, position.coords.longitude], 14);
+                    },
+                    () => {
+                        document.getElementById('gps-status-badge').innerText = "ESTIMATED/MANUAL";
+                        document.getElementById('gps-status-badge').className = "text-[9px] px-1 py-0.2 rounded bg-amber-950 border border-amber-500/50 text-amber-300 shrink-0";
+                    },
+                    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+                );
+            }
+        }
+
+        async function fetchAddressFromCoords(lat, lng) {
+            try {
+                const shortAddr = await fetchAddressDebounced(lat, lng);
+                if (shortAddr) document.getElementById('current-location-address').innerText = shortAddr;
+            } catch (e) {
+                document.getElementById('current-location-address').innerText = `${lat.toFixed(3)}, ${lng.toFixed(3)} 付近`;
+            }
+        }
+
+        async function fetchCoordsFromAddress(addressStr) {
+            try {
+                const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(addressStr)}`, {
+                    headers: { 'Accept-Language': 'ja' }
+                });
+                const data = await res.json();
+                if (data && data.length > 0) {
+                    return { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon) };
+                }
+            } catch (e) {}
+            return null;
+        }
+
+        function renderMapMarkers() {
+            markerClusterGroup.clearLayers();
+            document.getElementById('stat-sighting-count').innerText = window.sightings.length;
+
+            window.sightings.forEach(item => {
+                const redIcon = L.divIcon({
+                    className: 'custom-red-pin',
+                    html: `<div class="remote-sighting-pulse"></div>`,
+                    iconSize: [20, 20],
+                    iconAnchor: [10, 10]
+                });
+
+                const likesCount = item.likes || 0;
+                const marker = L.marker([item.lat, item.lng], { icon: redIcon });
+                
+                const popupContent = document.createElement('div');
+                popupContent.style.fontSize = "12px";
+                popupContent.style.color = "#1e293b";
+                popupContent.innerHTML = `
+                    <div style="font-weight:bold;">
+                        <span style="color:#ef4444;">[${escapeHtml(item.threat)}]</span> ${escapeHtml(item.title)}
+                    </div>
+                    <div style="font-size:11px; color:#475569; margin-top:4px;">${escapeHtml(item.desc)}</div>
+                    <div style="font-size:9px; color:#94a3b8; margin-top:4px;">時刻: ${escapeHtml(item.time || '')}</div>
+                    <div style="margin-top:8px; display:flex; align-items:center; justify-content:space-between; gap:4px;">
+                        <button onclick="likeSighting('${item.id}')" style="background:#3b82f6; color:#fff; border:none; padding:3px 8px; border-radius:4px; font-size:10px; font-weight:bold; cursor:pointer;">
+                            👍 確証あり (${likesCount})
+                        </button>
+                        <button onclick="generatePosterFromItem('${item.id}')" style="background:#000; color:#00f0ff; border:1px solid #00f0ff; padding:3px 8px; border-radius:4px; font-size:10px; font-weight:bold; cursor:pointer;">
+                            📱 ポスター
+                        </button>
+                    </div>
+                `;
+
+                marker.bindPopup(popupContent);
+                markerClusterGroup.addLayer(marker);
+            });
+        }
+
+        async function likeSighting(sightingId) {
+            if (!sightingId) return;
+            try {
+                await fetch(API_ENDPOINT, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "like", id: sightingId })
+                });
+                showToast("👍 情報への確証投票を送信しました！");
+                await syncFromCloud(false);
+            } catch (e) {}
+        }
+
+        function generatePosterFromItem(sightingId) {
+            const item = window.sightings.find(s => s.id === sightingId);
+            if (!item) return;
+
+            activePosterSightingData = item;
+            const canvas = document.getElementById('poster-canvas');
+            const ctx = canvas.getContext('2d');
+
+            const grad = ctx.createLinearGradient(0, 0, 0, 1000);
+            grad.addColorStop(0, '#0f172a');
+            grad.addColorStop(0.5, '#020617');
+            grad.addColorStop(1, '#0f172a');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, 800, 1000);
+
+            ctx.strokeStyle = 'rgba(0, 240, 255, 0.1)';
+            ctx.lineWidth = 1;
+            for (let x = 0; x < 800; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 1000); ctx.stroke(); }
+            for (let y = 0; y < 1000; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(800, y); ctx.stroke(); }
+
+            ctx.strokeStyle = '#00f0ff';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(20, 20, 760, 960);
+            ctx.strokeStyle = '#ef4444';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(30, 30, 740, 940);
+
+            ctx.fillStyle = '#ffb700';
+            ctx.font = 'bold 36px sans-serif';
+            ctx.fillText('MYTH-TRACKER RADAR', 50, 90);
+
+            ctx.fillStyle = '#ef4444';
+            ctx.font = 'bold 24px sans-serif';
+            ctx.fillText('【未確認都市伝説TYPE-810・特別捜査】', 50, 130);
+
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+            ctx.fillRect(50, 160, 700, 680);
+            ctx.strokeStyle = 'rgba(0, 240, 255, 0.5)';
+            ctx.strokeRect(50, 160, 700, 680);
+
+            ctx.fillStyle = '#ef4444';
+            ctx.fillRect(80, 190, 220, 50);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 22px sans-serif';
+            ctx.fillText(`警戒: ${item.threat}`, 95, 223);
+
+            ctx.fillStyle = '#00f0ff';
+            ctx.font = 'bold 30px sans-serif';
+            ctx.fillText('📍 目撃地点:', 80, 290);
+            
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 26px sans-serif';
+            const titleText = item.title || '不詳エリア';
+            if (titleText.length > 18) {
+                ctx.fillText(titleText.substring(0, 18), 80, 330);
+                ctx.fillText(titleText.substring(18), 80, 365);
+            } else {
+                ctx.fillText(titleText, 80, 330);
+            }
+
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = '20px monospace';
+            ctx.fillText(`座標: LAT ${Number(item.lat).toFixed(3)} / LNG ${Number(item.lng).toFixed(3)}`, 80, 420);
+            ctx.fillText(`検知時刻: ${item.time || '--:--'}`, 80, 455);
+
+            ctx.fillStyle = '#ffb700';
+            ctx.font = 'bold 24px sans-serif';
+            ctx.fillText('📝 詳細戦術レポート:', 80, 520);
+
+            ctx.fillStyle = '#e2e8f0';
+            ctx.font = '22px sans-serif';
+            const desc = item.desc || '現場にて気配および未確認シグナルを感知。';
+            for (let i = 0; i < desc.length; i += 22) {
+                ctx.fillText(desc.substring(i, i + 22), 80, 560 + (i / 22) * 35);
+            }
+
+            ctx.fillStyle = '#00f0ff';
+            ctx.font = 'bold 20px sans-serif';
+            ctx.fillText('※全国捜査網リアルタイム同期済 | MYTH-TRACKER公式', 80, 800);
+
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = 'bold 20px monospace';
+            ctx.fillText('#MYTHTRACKER #都市伝説 #TYPE810', 50, 920);
+
+            document.getElementById('poster-img-preview').src = canvas.toDataURL('image/png');
+            document.getElementById('poster-modal').classList.remove('hidden');
+        }
+
+        function closePosterModal() { document.getElementById('poster-modal').classList.add('hidden'); }
+
+        function sharePosterToX() {
+            if (!activePosterSightingData) return;
+            const item = activePosterSightingData;
+            const tweetText = `【都市伝説TYPE-810 シグナル検知】\n📍場所: ${item.title}\n⚠️警戒レベル: ${item.threat}\n📝詳細: ${item.desc}\n\n全国リアルタイム戦術レーダーで位置情報を捜査中！\n#MYTHTRACKER #都市伝説 #TYPE810`;
+            window.open(`https://twitter.com/intent/tweet?text=${encodeURIComponent(tweetText)}`, '_blank');
+        }
+
+        function downloadPosterImage() {
+            const canvas = document.getElementById('poster-canvas');
+            const link = document.createElement('a');
+            link.download = `MythTracker_Poster_${Date.now()}.png`;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+            showToast("💾 戦術ポスター画像を保存しました！");
+        }
+
+        async function nativeSharePoster() {
+            const canvas = document.getElementById('poster-canvas');
+            canvas.toBlob(async (blob) => {
+                if (!blob) return;
+                const file = new File([blob], 'MythTracker_Poster.png', { type: 'image/png' });
+                if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+                    try {
+                        await navigator.share({ title: 'MYTH-TRACKER 戦術ポスター', text: '未確認都市伝説シグナルを共有！ #MYTHTRACKER', files: [file] });
+                    } catch (err) {}
+                } else {
+                    downloadPosterImage();
+                }
+            }, 'image/png');
+        }
+
+        function recenterToUser() {
+            if (map && userMarker) map.flyTo(userMarker.getLatLng(), 15);
+        }
+
+        function switchTab(tabKey) {
+            ['chat', 'myth', 'logs'].forEach(k => document.getElementById(`tab-content-${k}`).classList.add('hidden'));
+            document.getElementById('tab-btn-chat').className = "flex-1 py-2.5 text-xs font-bold text-slate-400 hover:text-cyan-300 transition flex items-center justify-center space-x-1 border-b-2 border-transparent";
+            document.getElementById('tab-btn-yaju').className = "flex-1 py-2.5 text-xs font-bold text-slate-400 hover:text-amber-300 transition flex items-center justify-center space-x-1 border-b-2 border-transparent";
+            document.getElementById('tab-btn-logs').className = "flex-1 py-2.5 text-xs font-bold text-slate-400 hover:text-cyan-300 transition flex items-center justify-center space-x-1 border-b-2 border-transparent";
+
+            if (tabKey === 'chat') {
+                document.getElementById('tab-content-chat').classList.remove('hidden');
+                document.getElementById('tab-btn-chat').className = "flex-1 py-2.5 text-xs font-bold text-cyan-400 border-b-2 border-cyan-400 bg-slate-900/50 transition flex items-center justify-center space-x-1";
+            } else if (tabKey === 'myth') {
+                document.getElementById('tab-content-myth').classList.remove('hidden');
+                document.getElementById('tab-btn-yaju').className = "flex-1 py-2.5 text-xs font-bold text-amber-400 border-b-2 border-amber-400 bg-slate-900/50 transition flex items-center justify-center space-x-1";
+            } else if (tabKey === 'logs') {
+                document.getElementById('tab-content-logs').classList.remove('hidden');
+                document.getElementById('tab-btn-logs').className = "flex-1 py-2.5 text-xs font-bold text-cyan-400 border-b-2 border-cyan-400 bg-slate-900/50 transition flex items-center justify-center space-x-1";
+            }
+        }
+
+        function changeLanguage(langCode) {
+            currentLang = langCode;
+            const dict = translations[langCode] || translations['ja'];
+            document.getElementById('app-subtitle').innerText = dict.subtitle;
+            document.getElementById('btn-report-text').innerText = dict.reportBtn;
+            document.getElementById('hud-location-title').innerText = dict.hudLocTitle;
+            document.getElementById('tab-text-chat').innerText = dict.tabChat;
+            document.getElementById('tab-text-yaju').innerText = dict.tabYaju;
+            document.getElementById('tab-text-logs').innerText = dict.tabLogs;
+            document.getElementById('btn-fix-loc-text').innerText = dict.fixLocBtn;
+            document.getElementById('btn-recenter-text').innerText = dict.recenterBtn;
+            document.getElementById('ai-mod-notice').innerText = dict.aiModNotice;
+        }
+
+        function toggleSound() {
+            soundEnabled = !soundEnabled;
+            const btnIcon = document.getElementById('sound-icon');
+            const btnText = document.getElementById('sound-text');
+            if (soundEnabled) {
+                btnIcon.className = "fa-solid fa-volume-high text-cyan-400";
+                btnText.innerText = "SOUND ON";
+                speakText("音声通信機能を有効化しました。");
+            } else {
+                btnIcon.className = "fa-solid fa-volume-xmark";
+                btnText.innerText = "SOUND OFF";
+            }
+        }
+
+        function speakText(text) {
+            if (!soundEnabled || !('speechSynthesis' in window)) return;
+            window.speechSynthesis.cancel();
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = currentLang === 'en' ? 'en-US' : (currentLang.startsWith('zh') ? 'zh-CN' : 'ja-JP');
+            window.speechSynthesis.speak(utterance);
+        }
+
+        function startPatrolTimer() {
+            if (patrolInterval) clearInterval(patrolInterval);
+            patrolInterval = setInterval(() => {
+                patrolTimerSeconds--;
+                document.getElementById('patrol-timer-display').innerText = patrolTimerSeconds + "s";
+                if (patrolTimerSeconds <= 0) {
+                    patrolTimerSeconds = 600;
+                    triggerAiPatrolDispatch();
+                }
+            }, 1000);
+        }
+
+        async function triggerAiPatrolDispatch() {
+            try {
+                const res = await fetch(API_ENDPOINT, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "patrol" })
+                });
+                const data = await res.json();
+                await syncFromCloud(false);
+                if (data.text) speakText("AI自動巡回アナウンスを発信しました。");
+            } catch (e) {}
+        }
+
+        function triggerManualAiPatrol() {
+            patrolTimerSeconds = 600;
+            triggerAiPatrolDispatch();
+        }
+
+        function renderChatMessages() {
+            const container = document.getElementById('chat-messages-container');
+            container.innerHTML = "";
+            window.chatMessages.forEach(msg => {
+                if (blockedMsgIds.has(msg.id)) return;
+
+                const div = document.createElement('div');
+                div.className = "bg-slate-800/80 border border-slate-700/60 p-2.5 rounded-lg text-xs shadow-sm";
+                const timeStr = msg.time || "";
+                
+                const headerDiv = document.createElement('div');
+                headerDiv.className = "flex items-center justify-between text-[10px] text-slate-400 mb-1";
+                headerDiv.innerHTML = `<span class="font-bold text-cyan-300"><i class="fa-solid fa-user-shield mr-1"></i>${escapeHtml(msg.sender)}</span><span>${escapeHtml(timeStr)}</span>`;
+                
+                const bodyDiv = document.createElement('div');
+                bodyDiv.className = "text-slate-200 leading-relaxed";
+                bodyDiv.textContent = msg.text;
+
+                const actionDiv = document.createElement('div');
+                actionDiv.className = "mt-1 flex items-center justify-between text-[9px]";
+
+                const reportBtn = document.createElement('button');
+                reportBtn.className = "text-slate-500 hover:text-red-400 flex items-center space-x-1";
+                reportBtn.innerHTML = `<i class="fa-solid fa-ban"></i> <span>通報・ブロック</span>`;
+                reportBtn.onclick = () => openViolationReportModal(msg.id);
+
+                const translateBtn = document.createElement('button');
+                translateBtn.className = "text-cyan-400 hover:underline flex items-center space-x-1";
+                translateBtn.innerHTML = `<i class="fa-solid fa-globe"></i> <span>🌐 翻訳</span>`;
+                translateBtn.onclick = () => translateMessageSecure(msg.text, translateBtn);
+
+                actionDiv.appendChild(reportBtn);
+                actionDiv.appendChild(translateBtn);
+                div.appendChild(headerDiv);
+                div.appendChild(bodyDiv);
+                div.appendChild(actionDiv);
+                container.appendChild(div);
+            });
+            container.scrollTop = container.scrollHeight;
+        }
+
+        async function handleChatSubmit(e) {
+            e.preventDefault();
+            const input = document.getElementById('chat-input');
+            const btn = document.getElementById('chat-submit-btn');
+            const val = input.value.trim();
+            if (!val) return;
+
+            input.value = "";
+            btn.disabled = true;
+
+            try {
+                await fetch(API_ENDPOINT, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        action: "chat",
+                        sender: "捜査員 (" + userRank + ")",
+                        text: val,
+                        lat: userLat,
+                        lng: userLng
+                    })
+                });
+                userPoints += 50;
+                document.getElementById('user-pt-display').innerText = userPoints;
+                await syncFromCloud(false);
+            } catch (err) {
+                showToast("送信に失敗しました", "error");
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        function renderMythMessages() {
+            const container = document.getElementById('myth-messages-container');
+            container.innerHTML = "";
+            window.mythMessages.forEach(msg => {
+                if (blockedMsgIds.has(msg.id)) return;
+
+                const div = document.createElement('div');
+                div.className = "bg-amber-950/20 border border-amber-500/30 p-2.5 rounded-lg text-xs shadow-sm";
+                const timeStr = msg.time || "";
+
+                const headerDiv = document.createElement('div');
+                headerDiv.className = "flex items-center justify-between text-[10px] text-amber-400/80 mb-1";
+                headerDiv.innerHTML = `<span class="font-bold text-amber-300"><i class="fa-solid fa-face-laugh-beam mr-1"></i>${escapeHtml(msg.sender)}</span><span>${escapeHtml(timeStr)}</span>`;
+
+                const bodyDiv = document.createElement('div');
+                bodyDiv.className = "text-amber-100 leading-relaxed font-sans";
+                bodyDiv.textContent = msg.text;
+
+                const actionDiv = document.createElement('div');
+                actionDiv.className = "mt-1 flex items-center justify-between text-[9px]";
+
+                const reportBtn = document.createElement('button');
+                reportBtn.className = "text-slate-500 hover:text-red-400 flex items-center space-x-1";
+                reportBtn.innerHTML = `<i class="fa-solid fa-ban"></i> <span>通報・ブロック</span>`;
+                reportBtn.onclick = () => openViolationReportModal(msg.id);
+
+                const translateBtn = document.createElement('button');
+                translateBtn.className = "text-amber-400 hover:underline flex items-center space-x-1";
+                translateBtn.innerHTML = `<i class="fa-solid fa-globe"></i> <span>🌐 翻訳</span>`;
+                translateBtn.onclick = () => translateMessageSecure(msg.text, translateBtn);
+
+                actionDiv.appendChild(reportBtn);
+                actionDiv.appendChild(translateBtn);
+                div.appendChild(headerDiv);
+                div.appendChild(bodyDiv);
+                div.appendChild(actionDiv);
+                container.appendChild(div);
+            });
+            container.scrollTop = container.scrollHeight;
+        }
+
+        async function handleMythSubmit(e) {
+            e.preventDefault();
+            const input = document.getElementById('myth-input');
+            const btn = document.getElementById('myth-submit-btn');
+            const val = input.value.trim();
+            if (!val) return;
+
+            input.value = "";
+            btn.disabled = true;
+
+            try {
+                await fetch(API_ENDPOINT, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        action: "myth",
+                        sender: "匿名捜査員",
+                        text: val,
+                        lat: userLat,
+                        lng: userLng,
+                        lang: currentLang
+                    })
+                });
+                await syncFromCloud(false);
+                const latestAi = window.mythMessages[window.mythMessages.length - 1];
+                if (latestAi) speakText(latestAi.text);
+            } catch (err) {
+                showToast("送信エラーが発生しました", "error");
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function requestAiMemeTopic() {
+            showToast("🤖 Workers AIがネタを生成中...");
+            try {
+                const res = await fetch(API_ENDPOINT, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "meme_topic", lat: userLat, lng: userLng })
+                });
+                const data = await res.json();
+                await syncFromCloud(false);
+                if (data.text) speakText(data.text);
+            } catch (e) {}
+        }
+
+        function renderSightingLogs() {
+            const container = document.getElementById('sighting-logs-container');
+            container.innerHTML = "";
+
+            if (window.sightings.length === 0) {
+                container.innerHTML = `
+                    <div class="text-center py-8 text-slate-500 text-xs">
+                        <i class="fa-solid fa-satellite-dish text-2xl mb-2 text-slate-600"></i>
+                        <p>現在、目撃報告はありません。</p>
+                        <p class="text-[10px] mt-1 text-cyan-400">「シグナル報告」から全国へ最初の情報を配信してください！</p>
+                    </div>
+                `;
+                return;
+            }
+
+            window.sightings.forEach(item => {
+                const div = document.createElement('div');
+                div.className = "bg-slate-800/60 border border-slate-700/50 p-2 rounded text-xs flex items-start justify-between cursor-pointer hover:border-cyan-500/50 transition";
+                div.onclick = () => { map.flyTo([item.lat, item.lng], 15); };
+                
+                const likes = item.likes || 0;
+                div.innerHTML = `
+                    <div>
+                        <div class="font-bold text-slate-200">${escapeHtml(item.title)}</div>
+                        <div class="text-[11px] text-slate-400 truncate max-w-[180px]">${escapeHtml(item.desc)}</div>
+                        <div class="text-[9px] text-blue-400 mt-0.5">👍 確証度: ${likes}</div>
+                    </div>
+                    <div class="text-right flex flex-col items-end">
+                        <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-red-950 text-red-400 border border-red-500/30">${escapeHtml(item.threat)}</span>
+                        <button onclick="event.stopPropagation(); generatePosterFromItem('${item.id}');" class="mt-1.5 text-[9px] bg-cyan-950 border border-cyan-500/40 text-cyan-300 px-1.5 py-0.5 rounded hover:bg-cyan-900 transition">
+                            📱 ポスター
+                        </button>
+                    </div>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        async function translateMessageSecure(rawText, btnElem) {
+            btnElem.innerText = "翻訳中...";
+            btnElem.disabled = true;
+            try {
+                const res = await fetch(API_ENDPOINT, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "translate", text: rawText, targetLang: currentLang })
+                });
+                const data = await res.json();
+                if (data.translated) {
+                    const parent = btnElem.parentElement;
+                    const translatedDiv = document.createElement('div');
+                    translatedDiv.className = "text-[10px] text-cyan-300 mt-1 border-t border-slate-700/50 pt-1 w-full";
+                    translatedDiv.textContent = `🌐 翻訳: ${data.translated}`;
+                    parent.replaceWith(translatedDiv);
+                    return;
+                }
+            } catch (e) {}
+            btnElem.innerText = "🌐 翻訳失敗";
+            btnElem.disabled = false;
+        }
+
+        function rewardUserForAd() {
+            userPoints += 1000;
+            document.getElementById('user-pt-display').innerText = userPoints;
+            showToast("🎉 ボーナス 1,000 PT獲得！");
+        }
+
+        function openViolationReportModal(msgId) {
+            activeReportingMsgId = msgId;
+            document.getElementById('violation-report-modal').classList.remove('hidden');
+        }
+
+        function closeViolationReportModal() {
+            document.getElementById('violation-report-modal').classList.add('hidden');
+            activeReportingMsgId = null;
+        }
+
+        function submitViolationReportAndBlock() {
+            if (activeReportingMsgId) {
+                blockedMsgIds.add(activeReportingMsgId);
+                renderChatMessages();
+                renderMythMessages();
+                showToast("🚫 該当の投稿を通報し、画面上からブロック（非表示）しました");
+            }
+            closeViolationReportModal();
+        }
+
+        function openReportModal() {
+            const now = Date.now();
+            if (now - lastReportTimestamp < 15000) {
+                showToast("連投防止のためクールダウン中です（15秒待機）", "error");
+                return;
+            }
+            document.getElementById('report-modal').classList.remove('hidden');
+        }
+
+        function closeReportModal() { document.getElementById('report-modal').classList.add('hidden'); }
+
+        function useCurrentLocationForReport() {
+            document.getElementById('report-address').value = document.getElementById('current-location-address').innerText;
+        }
+
+        async function submitSightingReport(e) {
+            e.preventDefault();
+            const btn = document.getElementById('submit-report-btn');
+            btn.innerText = "AI監査・D1同期中...";
+            btn.disabled = true;
+
+            const addr = document.getElementById('report-address').value;
+            const threat = document.getElementById('report-threat').value;
+            const desc = document.getElementById('report-desc').value;
+
+            let coords = await fetchCoordsFromAddress(addr);
+            if (!coords) {
+                coords = { lat: userLat, lng: userLng };
+            }
+
+            try {
+                const res = await fetch(API_ENDPOINT, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        action: "sighting",
+                        title: addr,
+                        desc: desc,
+                        threat: threat,
+                        lat: coords.lat,
+                        lng: coords.lng
+                    })
+                });
+                const data = await res.json();
+
+                if (data.blocked) {
+                    showToast("⚠️ 個人情報または不適切な表現が含まれているため投稿できません", "error");
+                    btn.innerText = "全国共有・本部に報告";
+                    btn.disabled = false;
+                    return;
+                }
+
+                await syncFromCloud(false);
+
+                userPoints += 500;
+                document.getElementById('user-pt-display').innerText = userPoints;
+                lastReportTimestamp = Date.now();
+
+                if (data.sighting) {
+                    map.flyTo([data.sighting.lat, data.sighting.lng], 15);
+                    generatePosterFromItem(data.sighting.id);
+                }
+
+                showToast("📍 シグナル報告をCloudflare全国データベースへ配信しました！");
+                speakText("シグナル報告が全国レーダーへ受理されました。");
+                closeReportModal();
+            } catch (err) {
+                showToast("通信エラーが発生しました", "error");
+            } finally {
+                btn.innerText = "全国共有・本部に報告";
+                btn.disabled = false;
+            }
+        }
+
+        function openLocationFixModal() { document.getElementById('loc-fix-modal').classList.remove('hidden'); }
+        function closeLocationFixModal() { document.getElementById('loc-fix-modal').classList.add('hidden'); }
+
+        async function searchAndSetLocation() {
+            const input = document.getElementById('manual-loc-input').value.trim();
+            if (!input) return;
+            const coords = await fetchCoordsFromAddress(input);
+            if (coords) {
+                createUserCyanMarker(coords.lat, coords.lng);
+                map.flyTo([coords.lat, coords.lng], 15);
+                closeLocationFixModal();
+                showToast("指定の位置へ変更しました");
+            } else {
+                showToast("場所が見つかりませんでした", "error");
+            }
+        }
+
+        function setCurrentMapCenterAsUserLocation() {
+            const center = map.getCenter();
+            createUserCyanMarker(center.lat, center.lng);
+            closeLocationFixModal();
+            showToast("地図の中心を現在地にセットしました");
+        }
+
+        function resetToGpsLocation() {
+            initGeolocation();
+            closeLocationFixModal();
+            showToast("GPS追跡に復帰しました");
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+    </script>
+</body>
+</html>
